@@ -22,9 +22,9 @@ public class AppSettings {
     public static final String KEY_CATALOG_BASE_URL = "catalog_base_url";
 
     // Значения по умолчанию
-    public static final double DEFAULT_WEIGHT_CF = -0.012;
+    public static final double DEFAULT_WEIGHT_CF = 0.012;
     public static final int DEFAULT_DISTANCE_ADD = 0;
-    public static final double DEFAULT_WEIGHT_LIMIT = 100.0;
+    public static final double DEFAULT_WEIGHT_LIMIT = 5000;
     public static final int DEFAULT_MEASUREMENT_COUNT = 1; // устаревшее, не используется
     public static final int DEFAULT_DIFF_THRESHOLD = 20;
     public static final boolean DEFAULT_KEEP_SCREEN_ON = true;

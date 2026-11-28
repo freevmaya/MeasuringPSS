@@ -1,6 +1,8 @@
 // app/src/main/java/vmaya/para/measuringpss/CatalogApiClient.java
 package vmaya.para.measuringpss;
 
+import android.util.Log;
+
 import com.google.gson.Gson;
 import com.google.gson.JsonSyntaxException;
 
@@ -24,6 +26,7 @@ import java.util.Map;
  */
 public class CatalogApiClient {
 
+    private static final String TAG = "CatalogApiClient";
     private static final int CONNECT_TIMEOUT_MS = 15000;
     private static final int READ_TIMEOUT_MS = 20000;
 
@@ -34,6 +37,7 @@ public class CatalogApiClient {
     private String httpGet(String url) throws IOException {
         HttpURLConnection connection = null;
         try {
+            Log.d(TAG, "GET " + url);
             URL u = new URL(url);
             connection = (HttpURLConnection) u.openConnection();
             connection.setRequestMethod("GET");
@@ -41,13 +45,16 @@ public class CatalogApiClient {
             connection.setReadTimeout(READ_TIMEOUT_MS);
             connection.setRequestProperty("Accept", "application/json");
             connection.setRequestProperty("Content-Type", "application/json");
+            connection.setInstanceFollowRedirects(true);
 
             int code = connection.getResponseCode();
+            Log.d(TAG, "HTTP " + code + " for " + url);
+
             InputStream stream = (code >= 200 && code < 300)
                     ? connection.getInputStream()
                     : connection.getErrorStream();
             if (stream == null) {
-                throw new IOException("HTTP " + code);
+                throw new IOException("HTTP " + code + " (пустой поток)");
             }
             StringBuilder sb = new StringBuilder();
             try (BufferedReader reader = new BufferedReader(
@@ -57,7 +64,13 @@ public class CatalogApiClient {
                     sb.append(line);
                 }
             }
-            return sb.toString();
+            String body = sb.toString();
+            Log.d(TAG, "RESPONSE (" + body.length() + " chars): "
+                    + (body.length() > 500 ? body.substring(0, 500) + "…" : body));
+            return body;
+        } catch (IOException e) {
+            Log.e(TAG, "IOException for " + url + ": " + e.getMessage(), e);
+            throw e;
         } finally {
             if (connection != null) {
                 connection.disconnect();
@@ -67,9 +80,6 @@ public class CatalogApiClient {
 
     // ==================== API методы ====================
 
-    /**
-     * GET /api/manufacturers
-     */
     public List<CatalogModels.Manufacturer> fetchManufacturers(String baseUrl) throws IOException {
         String url = baseUrl + "/api/manufacturers";
         String body = httpGet(url);
@@ -77,19 +87,22 @@ public class CatalogApiClient {
         try {
             response = gson.fromJson(body, CatalogModels.ManufacturersResponse.class);
         } catch (JsonSyntaxException e) {
+            Log.e(TAG, "JSON parse error (manufacturers): " + e.getMessage());
             throw new IOException("Некорректный JSON", e);
         }
-        if (response == null || !response.success) {
-            String err = (response != null && response.error != null) ? response.error : "Неизвестная ошибка";
+        if (response == null) {
+            throw new IOException("Пустой ответ (manufacturers)");
+        }
+        if (!response.success) {
+            String err = response.error != null ? response.error : "success=false";
+            Log.e(TAG, "API error (manufacturers): " + err);
             throw new IOException(err);
         }
-        return response.data != null ? response.data : new ArrayList<>();
+        List<CatalogModels.Manufacturer> data = response.data != null ? response.data : new ArrayList<>();
+        Log.d(TAG, "manufacturers: " + data.size());
+        return data;
     }
 
-    /**
-     * GET /api/manufacturers/{id}/wings
-     * Возвращает только крылья с catalog_match == true.
-     */
     public List<CatalogModels.Wing> fetchWings(String baseUrl, int manufacturerId) throws IOException {
         String url = baseUrl + "/api/manufacturers/" + manufacturerId + "/wings";
         String body = httpGet(url);
@@ -97,26 +110,32 @@ public class CatalogApiClient {
         try {
             response = gson.fromJson(body, CatalogModels.WingsResponse.class);
         } catch (JsonSyntaxException e) {
+            Log.e(TAG, "JSON parse error (wings): " + e.getMessage());
             throw new IOException("Некорректный JSON", e);
         }
-        if (response == null || !response.success) {
-            String err = (response != null && response.error != null) ? response.error : "Неизвестная ошибка";
+        if (response == null) {
+            throw new IOException("Пустой ответ (wings)");
+        }
+        if (!response.success) {
+            String err = response.error != null ? response.error : "success=false";
+            Log.e(TAG, "API error (wings): " + err);
             throw new IOException(err);
         }
-        List<CatalogModels.Wing> result = new ArrayList<>();
+        List<CatalogModels.Wing> all = new ArrayList<>();
         if (response.data != null && response.data.wings != null) {
-            for (CatalogModels.Wing w : response.data.wings) {
-                if (w != null && w.catalog_match) {
-                    result.add(w);
-                }
+            all.addAll(response.data.wings);
+        }
+        Log.d(TAG, "wings raw: " + all.size());
+        List<CatalogModels.Wing> result = new ArrayList<>();
+        for (CatalogModels.Wing w : all) {
+            if (w != null && w.catalog_match) {
+                result.add(w);
             }
         }
+        Log.d(TAG, "wings with catalog_match=true: " + result.size());
         return result;
     }
 
-    /**
-     * GET /api/wings/{id}/lines
-     */
     public CatalogModels.LinesData fetchLines(String baseUrl, int wingId) throws IOException {
         String url = baseUrl + "/api/wings/" + wingId + "/lines";
         String body = httpGet(url);
@@ -124,23 +143,27 @@ public class CatalogApiClient {
         try {
             response = gson.fromJson(body, CatalogModels.LinesResponse.class);
         } catch (JsonSyntaxException e) {
+            Log.e(TAG, "JSON parse error (lines): " + e.getMessage());
             throw new IOException("Некорректный JSON", e);
         }
-        if (response == null || !response.success) {
-            String err = (response != null && response.error != null) ? response.error : "Неизвестная ошибка";
+        if (response == null) {
+            throw new IOException("Пустой ответ (lines)");
+        }
+        if (!response.success) {
+            String err = response.error != null ? response.error : "success=false";
+            Log.e(TAG, "API error (lines): " + err);
             throw new IOException(err);
         }
         if (response.data == null) {
-            throw new IOException("Пустой ответ");
+            throw new IOException("data == null (lines)");
         }
+        int n = response.data.lower_lines != null ? response.data.lower_lines.size() : 0;
+        Log.d(TAG, "lines: lower_lines=" + n);
         return response.data;
     }
 
     // ==================== Построение CSV ====================
 
-    /**
-     * Результат построения CSV.
-     */
     public static class BuildResult {
         public List<String[]> rows = new ArrayList<>();
         public int skippedNonLatinGroups = 0;
@@ -149,33 +172,18 @@ public class CatalogApiClient {
         public int totalDataGroups = 0;
     }
 
-    /**
-     * Строит CSV из lower_lines по правилам:
-     *  - is_brake == true   -> пропускаем
-     *  - нет upper_lines    -> пропускаем
-     *  - первая буква name не A-Z -> пропускаем, считаем в skippedNonLatinGroups
-     *  - колонка = индекс первой буквы (A=0..Z=25)
-     *  - группировка по полному name
-     *  - порядок групп в колонке = порядок появления в JSON
-     *  - внутри группы — сортировка upper_lines по sort_order
-     *  - ячейка = "<int length_mm>/<число из name>"
-     */
     public BuildResult buildCsvRows(CatalogModels.LinesData data) {
         BuildResult result = new BuildResult();
         if (data == null || data.lower_lines == null) {
+            Log.w(TAG, "buildCsvRows: data или lower_lines == null");
             return result;
         }
 
-        // Карта: columnIndex -> список групп (в порядке появления)
         Map<Integer, List<Group>> columnGroups = new LinkedHashMap<>();
-
-        // Чтобы группировка по полному name работала даже при разбросанных записях,
-        // сохраняем группы в порядке первого появления.
         Map<String, Group> groupsByName = new LinkedHashMap<>();
-        // Для каждой группы запомним columnIndex, чтобы потом разложить по колонкам
-        Map<String, Integer> groupColumnIndex = new LinkedHashMap<>();
 
         for (CatalogModels.LowerLine ll : data.lower_lines) {
+
             if (ll == null) {
                 continue;
             }
@@ -188,6 +196,11 @@ public class CatalogApiClient {
                 continue;
             }
             String name = ll.name != null ? ll.name.trim() : "";
+            if (!name.isEmpty()) {
+                char first = name.charAt(0);
+                Log.d(TAG, "lower_line name='" + name + "' firstChar=U+"
+                        + String.format("%04X", (int) first) + " (" + first + ")");
+            }
             if (name.isEmpty()) {
                 result.skippedNonLatinGroups++;
                 continue;
@@ -201,7 +214,6 @@ public class CatalogApiClient {
 
             int number = extractNumber(name);
             if (number < 0) {
-                // Если в имени нет цифр — считаем это некорректным, пропускаем
                 result.skippedNonLatinGroups++;
                 continue;
             }
@@ -214,9 +226,7 @@ public class CatalogApiClient {
                 group.columnIndex = columnIndex;
                 group.upperLines = new ArrayList<>(ll.upper_lines);
                 groupsByName.put(name, group);
-                groupColumnIndex.put(name, columnIndex);
             } else {
-                // Дополняем upper_lines (если встретили ту же группу повторно)
                 if (group.upperLines == null) {
                     group.upperLines = new ArrayList<>();
                 }
@@ -224,7 +234,6 @@ public class CatalogApiClient {
             }
         }
 
-        // Сортируем upper_lines в каждой группе по sort_order
         for (Group group : groupsByName.values()) {
             if (group.upperLines != null) {
                 Collections.sort(group.upperLines, new Comparator<CatalogModels.UpperLine>() {
@@ -238,7 +247,6 @@ public class CatalogApiClient {
             }
         }
 
-        // Раскладываем группы по колонкам в порядке появления
         for (Group group : groupsByName.values()) {
             List<Group> list = columnGroups.get(group.columnIndex);
             if (list == null) {
@@ -249,10 +257,13 @@ public class CatalogApiClient {
         }
 
         if (columnGroups.isEmpty()) {
+            Log.w(TAG, "buildCsvRows: пустой columnGroups. brake="
+                    + result.skippedBrakeGroups
+                    + ", emptyUpper=" + result.skippedEmptyUpperGroups
+                    + ", nonLatin=" + result.skippedNonLatinGroups);
             return result;
         }
 
-        // Определяем максимальную колонку (для количества столбцов)
         int maxColumn = 0;
         for (Integer col : columnGroups.keySet()) {
             if (col > maxColumn) {
@@ -261,8 +272,6 @@ public class CatalogApiClient {
         }
         int columnCount = maxColumn + 1;
 
-        // Формируем строки: для каждой колонки — последовательность ячеек (по группам),
-        // затем дополняем пустыми до максимума.
         List<List<String>> columnCells = new ArrayList<>();
         for (int col = 0; col < columnCount; col++) {
             List<String> cells = new ArrayList<>();
@@ -300,14 +309,14 @@ public class CatalogApiClient {
             result.rows.add(row);
         }
 
+        Log.d(TAG, "buildCsvRows: rows=" + result.rows.size()
+                + ", columns=" + columnCount
+                + ", brake=" + result.skippedBrakeGroups
+                + ", emptyUpper=" + result.skippedEmptyUpperGroups
+                + ", nonLatin=" + result.skippedNonLatinGroups);
         return result;
     }
 
-    /**
-     * Возвращает число из имени, склеивая все цифры подряд.
-     * AR1 -> 1, BR3 -> 3, CR1 -> 1, CR4 -> 4, A12 -> 12.
-     * Если цифр нет — возвращает -1.
-     */
     private int extractNumber(String name) {
         if (name == null) {
             return -1;

@@ -13,6 +13,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
+import android.util.Log;
 import android.view.MenuItem;
 import android.view.View;
 import android.widget.Button;
@@ -344,10 +345,11 @@ public class DataTableActivity extends AppCompatActivity {
                 });
             } catch (Exception e) {
                 e.printStackTrace();
+                final String msg = "Не могу загрузить данные: " + e.getMessage();
+                Log.e("DataTableActivity", msg, e);
                 handler.post(() -> {
                     progress.dismiss();
-                    Toast.makeText(DataTableActivity.this,
-                            "Не могу загрузить данные", Toast.LENGTH_LONG).show();
+                    Toast.makeText(DataTableActivity.this, msg, Toast.LENGTH_LONG).show();
                 });
             }
         }).start();
@@ -405,10 +407,11 @@ public class DataTableActivity extends AppCompatActivity {
                 });
             } catch (Exception e) {
                 e.printStackTrace();
+                final String msg = "Не могу загрузить данные: " + e.getMessage();
+                Log.e("DataTableActivity", msg, e);
                 handler.post(() -> {
                     progress.dismiss();
-                    Toast.makeText(DataTableActivity.this,
-                            "Не могу загрузить данные", Toast.LENGTH_LONG).show();
+                    Toast.makeText(DataTableActivity.this, msg, Toast.LENGTH_LONG).show();
                 });
             }
         }).start();
@@ -462,10 +465,11 @@ public class DataTableActivity extends AppCompatActivity {
                 });
             } catch (Exception e) {
                 e.printStackTrace();
+                final String msg = "Не могу загрузить данные: " + e.getMessage();
+                Log.e("DataTableActivity", msg, e);
                 handler.post(() -> {
                     progress.dismiss();
-                    Toast.makeText(DataTableActivity.this,
-                            "Не могу загрузить данные", Toast.LENGTH_LONG).show();
+                    Toast.makeText(DataTableActivity.this, msg, Toast.LENGTH_LONG).show();
                 });
             }
         }).start();
