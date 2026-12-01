@@ -1,9 +1,13 @@
 // app/src/main/java/vmaya/para/measuringpss/SettingsActivity.java
 package vmaya.para.measuringpss;
 
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.preference.EditTextPreference;
 import androidx.preference.ListPreference;
@@ -27,10 +31,46 @@ public class SettingsActivity extends AppCompatActivity {
 
     public static class SettingsFragment extends PreferenceFragmentCompat {
 
+        // Ключ пункта "Сбросить на встроенную" (кнопка действия, значения в настройках не хранит)
+        private static final String KEY_CALIBRATION_RESET = "calibration_reset";
+
+        // Пикер файла калибровочной таблицы (SAF, стандартный документ-провайдер)
+        private final ActivityResultLauncher<String[]> calibrationFilePicker =
+                registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+                    if (uri == null) {
+                        return;
+                    }
+                    try {
+                        requireContext().getContentResolver().takePersistableUriPermission(
+                                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    } catch (Exception e) {
+                        // Если постоянный доступ не выдан — файл всё равно попробуем прочитать
+                    }
+
+                    AppSettings appSettings = new AppSettings(requireContext());
+                    appSettings.setCalibrationUri(uri.toString());
+
+                    boolean loaded = DistanceCalibration.getInstance().loadFromUri(requireContext(), uri);
+                    if (loaded) {
+                        appSettings.setCalibrationEnabled(true);
+                        Toast.makeText(requireContext(),
+                                "Калибровка загружена: "
+                                        + DistanceCalibration.getInstance().getStatusSummary(),
+                                Toast.LENGTH_LONG).show();
+                    } else {
+                        DistanceCalibration.getInstance().loadDefault(requireContext());
+                        Toast.makeText(requireContext(),
+                                "Не удалось прочитать файл, загружена встроенная калибровка",
+                                Toast.LENGTH_LONG).show();
+                    }
+                    updateSummaries();
+                });
+
         @Override
         public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
             setPreferencesFromResource(R.xml.preferences, rootKey);
             setupCorrectionModePreference();
+            setupCalibrationPreferences();
             updateSummaries();
         }
 
@@ -39,7 +79,69 @@ public class SettingsActivity extends AppCompatActivity {
             super.onResume();
             // Перестраиваем список при каждом открытии — CSV мог измениться
             setupCorrectionModePreference();
+            setupCalibrationPreferences();
             updateSummaries();
+        }
+
+        /**
+         * Настраивает пункты калибровки дальномера:
+         * переключатель, выбор файла таблицы и сброс на встроенную.
+         */
+        private void setupCalibrationPreferences() {
+            AppSettings appSettings = new AppSettings(requireContext());
+
+            // Переключатель калибровки
+            SwitchPreferenceCompat calibrationEnabledPref =
+                    findPreference(AppSettings.KEY_CALIBRATION_ENABLED);
+            if (calibrationEnabledPref != null) {
+                calibrationEnabledPref.setChecked(appSettings.isCalibrationEnabled());
+                calibrationEnabledPref.setOnPreferenceChangeListener((preference, newValue) -> {
+                    boolean enabled = (boolean) newValue;
+                    appSettings.setCalibrationEnabled(enabled);
+                    if (enabled) {
+                        // Полная инициализация: пользовательский файл или встроенная таблица
+                        DistanceCalibration.getInstance().initialize(requireContext(), appSettings);
+                        Toast.makeText(requireContext(),
+                                "Калибровка: "
+                                        + DistanceCalibration.getInstance().getStatusSummary(),
+                                Toast.LENGTH_LONG).show();
+                    } else {
+                        DistanceCalibration.getInstance().setEnabled(false);
+                        Toast.makeText(requireContext(),
+                                "Калибровка выключена, замеры идут без коррекции",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                    updateSummaries();
+                    return true;
+                });
+            }
+
+            // Выбор файла калибровочной таблицы
+            Preference calibrationFilePref = findPreference(AppSettings.KEY_CALIBRATION_URI);
+            if (calibrationFilePref != null) {
+                calibrationFilePref.setOnPreferenceClickListener(preference -> {
+                    // MIME не ограничиваем: CSV от разных провайдеров приходит и как text/*, и как octet-stream
+                    calibrationFilePicker.launch(new String[]{"*/*"});
+                    return true;
+                });
+            }
+
+            // Сброс на встроенную таблицу
+            Preference calibrationResetPref = findPreference(KEY_CALIBRATION_RESET);
+            if (calibrationResetPref != null) {
+                calibrationResetPref.setOnPreferenceClickListener(preference -> {
+                    appSettings.setCalibrationUri("");
+                    boolean ok = DistanceCalibration.getInstance().loadDefault(requireContext());
+                    Toast.makeText(requireContext(),
+                            ok
+                                    ? "Загружена встроенная калибровка: "
+                                    + DistanceCalibration.getInstance().getStatusSummary()
+                                    : "Ошибка встроенной таблицы калибровки",
+                            Toast.LENGTH_LONG).show();
+                    updateSummaries();
+                    return true;
+                });
+            }
         }
 
         /**
@@ -293,6 +395,22 @@ public class SettingsActivity extends AppCompatActivity {
                     catalogBaseUrlPref.setSummary("Текущий URL: " + value);
                     return true;
                 });
+            }
+
+            // НОВОЕ: Калибровка дальномера — переключатель и источник таблицы
+            SwitchPreferenceCompat calibrationEnabledPref =
+                    findPreference(AppSettings.KEY_CALIBRATION_ENABLED);
+            if (calibrationEnabledPref != null) {
+                boolean enabled = new AppSettings(requireContext()).isCalibrationEnabled();
+                calibrationEnabledPref.setSummary(enabled
+                        ? "Коррекция замеров активна"
+                        : "Коррекция замеров выключена");
+            }
+
+            Preference calibrationFilePref = findPreference(AppSettings.KEY_CALIBRATION_URI);
+            if (calibrationFilePref != null) {
+                calibrationFilePref.setSummary(
+                        DistanceCalibration.getInstance().getStatusSummary());
             }
         }
     }

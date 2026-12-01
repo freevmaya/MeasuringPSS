@@ -147,6 +147,10 @@ public class MainActivity extends AppCompatActivity {
         // Инициализация настроек
         appSettings = new AppSettings(this);
 
+        // инициализация калибровки дальномера
+        // (пользовательская таблица из настроек или встроенная)
+        DistanceCalibration.getInstance().initialize(this, appSettings);
+
         // Инициализация UI
         tvStatus = findViewById(R.id.tvStatus);
         tvWeightDistance = findViewById(R.id.tvWeightDistance);
@@ -1558,6 +1562,10 @@ public class MainActivity extends AppCompatActivity {
 
                 double correctedWeight = dataModel.getWeight() * weightCf;
                 int rawDistance = dataModel.getDistance();
+
+                // НОВОЕ: калибровка дальномера по таблице — в самом начале конвейера,
+                // до distance_add и динамической (MAD) коррекции
+                rawDistance = DistanceCalibration.getInstance().correct(rawDistance);
 
                 // Используем эффективную коррекцию в зависимости от режима и текущего ряда
                 int effectiveCorrection = getEffectiveCorrection(currentColumnIndex);

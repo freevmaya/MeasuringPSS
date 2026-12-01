@@ -75,4 +75,22 @@
             android:dialogTitle="Базовый URL каталога"
             android:dialogMessage="Например: parasell.vmaya.ru (https:// подставится автоматически)" />
     </PreferenceCategory>
+
+    <PreferenceCategory android:title="Калибровка дальномера">
+        <SwitchPreferenceCompat
+            android:key="calibration_enabled"
+            android:title="Включить калибровку"
+            android:summary="Коррекция замеров по таблице (применяется до коррекции расстояния)"
+            android:defaultValue="true" />
+
+        <Preference
+            android:key="calibration_uri"
+            android:title="Таблица калибровки"
+            android:summary="Встроенная таблица" />
+
+        <Preference
+            android:key="calibration_reset"
+            android:title="Сбросить на встроенную"
+            android:summary="Убрать пользовательский файл и вернуться к встроенной таблице" />
+    </PreferenceCategory>
 </PreferenceScreen>

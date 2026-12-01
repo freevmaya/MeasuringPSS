@@ -20,6 +20,10 @@ public class AppSettings {
     public static final String KEY_MEASUREMENT_METHOD = "measurement_method";
     // НОВЫЙ КЛЮЧ: базовый URL каталога
     public static final String KEY_CATALOG_BASE_URL = "catalog_base_url";
+    // НОВЫЙ КЛЮЧ: URI пользовательской калибровочной таблицы
+    public static final String KEY_CALIBRATION_URI = "calibration_uri";
+    // НОВЫЙ КЛЮЧ: включена ли калибровка дальномера
+    public static final String KEY_CALIBRATION_ENABLED = "calibration_enabled";
 
     // Значения по умолчанию
     public static final double DEFAULT_WEIGHT_CF = 0.012;
@@ -35,6 +39,8 @@ public class AppSettings {
     public static final String DEFAULT_MEASUREMENT_METHOD = "method_1";
     // НОВОЕ ЗНАЧЕНИЕ ПО УМОЛЧАНИЮ ДЛЯ БАЗОВОГО URL КАТАЛОГА
     public static final String DEFAULT_CATALOG_BASE_URL = "parasell.vmaya.ru";
+    // НОВОЕ ЗНАЧЕНИЕ ПО УМОЛЧАНИЮ ДЛЯ КАЛИБРОВКИ
+    public static final boolean DEFAULT_CALIBRATION_ENABLED = true;
 
     // Значения режимов коррекции
     public static final String CORRECTION_MODE_GLOBAL = "global";
@@ -339,5 +345,32 @@ public class AppSettings {
             url = DEFAULT_CATALOG_BASE_URL;
         }
         sharedPreferences.edit().putString(KEY_CATALOG_BASE_URL, url.trim()).apply();
+    }
+
+    // ==================== КАЛИБРОВКА ДАЛЬНОМЕРА ====================
+
+    /**
+     * Возвращает URI пользовательской калибровочной таблицы или "" если не задана.
+     */
+    public String getCalibrationUri() {
+        return sharedPreferences.getString(KEY_CALIBRATION_URI, "");
+    }
+
+    public void setCalibrationUri(String uri) {
+        if (uri == null) {
+            uri = "";
+        }
+        sharedPreferences.edit().putString(KEY_CALIBRATION_URI, uri).apply();
+    }
+
+    /**
+     * Включена ли калибровка дальномера (переключатель в настройках).
+     */
+    public boolean isCalibrationEnabled() {
+        return sharedPreferences.getBoolean(KEY_CALIBRATION_ENABLED, DEFAULT_CALIBRATION_ENABLED);
+    }
+
+    public void setCalibrationEnabled(boolean enabled) {
+        sharedPreferences.edit().putBoolean(KEY_CALIBRATION_ENABLED, enabled).apply();
     }
 }
