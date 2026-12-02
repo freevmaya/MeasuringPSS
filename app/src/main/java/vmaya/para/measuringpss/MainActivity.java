@@ -70,6 +70,8 @@ public class MainActivity extends AppCompatActivity {
     // UUID из вашего кода ESP32
     private static final UUID SERVICE_UUID = UUID.fromString("4e292be3-71e6-4ca1-a06e-b1b3660df15c");
     private static final UUID NOTIFY_UUID = UUID.fromString("087dde8f-83e6-4f77-b9b0-7e966a7706a8");
+    // UUID характеристики калибровочной таблицы ESP32 (совпадает со скетчем)
+    private static final UUID CALIB_UUID = UUID.fromString("8b1c3a10-4f2e-4d7a-9c65-2e0f1a3b5c77");
     // ДОБАВЛЕНО: стандартный UUID CCCD
     private static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
@@ -1429,6 +1431,8 @@ public class MainActivity extends AppCompatActivity {
 
                 // 1) Локально включаем уведомления
                 boolean okLocal = gatt.setCharacteristicNotification(characteristic, true);
+
+                gatt.requestMtu(200);
                 Log.d(TAG, "setCharacteristicNotification = " + okLocal);
 
                 // 2) Включаем уведомления на стороне ESP32 через CCCD
@@ -1482,6 +1486,79 @@ public class MainActivity extends AppCompatActivity {
                     }
                 });
             }
+        }
+
+        @Override
+        public void onMtuChanged(BluetoothGatt gatt, int mtu, int status) {
+            Log.d(TAG, "onMtuChanged: mtu=" + mtu + ", status=" + status);
+            if (status == BluetoothGatt.GATT_SUCCESS) {
+                readCalibrationFromDevice(gatt);
+            }
+        }
+
+        private void readCalibrationFromDevice(BluetoothGatt gatt) {
+            if (gatt == null) {
+                return;
+            }
+            BluetoothGattService service = gatt.getService(SERVICE_UUID);
+            if (service == null) {
+                return;
+            }
+            BluetoothGattCharacteristic calibChar = service.getCharacteristic(CALIB_UUID);
+            if (calibChar == null) {
+                Log.d(TAG, "Характеристика калибровки не найдена — используется прежняя калибровка");
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                    return;
+                }
+            }
+            boolean ok = gatt.readCharacteristic(calibChar);
+            Log.d(TAG, "readCharacteristic(CALIB) = " + ok);
+        }
+
+        // Новый API для Android 13+
+        @Override
+        public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, byte[] value, int status) {
+            if (characteristic.getUuid().equals(CALIB_UUID)) {
+                applyEsp32Calibration(value, status);
+            }
+        }
+
+        // Старый API для Android < 13
+        @Override
+        public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, int status) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                return; // уже обработано новым API
+            }
+            if (characteristic.getUuid().equals(CALIB_UUID)) {
+                applyEsp32Calibration(characteristic.getValue(), status);
+            }
+        }
+
+        private void applyEsp32Calibration(byte[] value, int status) {
+
+            if (appSettings != null && !appSettings.getCalibrationUri().isEmpty()) {
+                Log.d(TAG, "В настройках выбран файл калибровки — таблица ESP32 пропущена");
+                return;
+            }
+
+            if (status != BluetoothGatt.GATT_SUCCESS || value == null || value.length == 0) {
+                Log.w(TAG, "Калибровка от ESP32 не получена — остаётся прежняя");
+                return;
+            }
+            String tableText = new String(value, StandardCharsets.UTF_8).trim();
+            final boolean loaded = DistanceCalibration.getInstance().loadFromString(tableText, "ESP32");
+            runOnUiThread(() -> {
+                if (loaded) {
+                    tvStatus.setText("✅ Калибровка получена от ESP32");
+                    Log.d(TAG, "Калибровка ESP32: "
+                            + DistanceCalibration.getInstance().getStatusSummary());
+                } else {
+                    Log.w(TAG, "Таблица ESP32 не разобрана — остаётся прежняя калибровка");
+                }
+            });
         }
 
         // ИСПРАВЛЕНО: новый API для Android 13+

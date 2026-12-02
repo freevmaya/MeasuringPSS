@@ -119,6 +119,59 @@ public class DistanceCalibration {
         return loaded;
     }
 
+    /**
+     * Загружает калибровку из текстовой таблицы, полученной по BLE от ESP32.
+     * Формат строк: "x<табуляция или ;>y". Возвращает true при успехе.
+     * Признак включённости (enabled) не меняется — им управляют настройки.
+     */
+    public synchronized boolean loadFromString(String text, String sourceName) {
+        if (text == null || text.trim().isEmpty()) {
+            return false;
+        }
+        List<double[]> parsed = parsePointsFromString(text);
+        if (parsed == null) {
+            Log.w(TAG, "Калибровка от ESP32 некорректна: меньше " + MIN_POINTS + " валидных точек");
+            return false;
+        }
+        applyPoints(parsed);
+        this.sourceName = sourceName;
+        Log.d(TAG, "Загружена калибровка от ESP32, точек: " + points.size());
+        return true;
+    }
+
+    private List<double[]> parsePointsFromString(String text) {
+        List<double[]> raw = new ArrayList<>();
+        for (String line : text.split("\n")) {
+            if (line == null || line.trim().isEmpty()) {
+                continue;
+            }
+            String[] cells = line.trim().split(CELL_SPLIT_REGEX);
+            if (cells.length < 2) {
+                continue;
+            }
+            try {
+                double x = Double.parseDouble(cells[0].trim().replace(',', '.'));
+                double y = Double.parseDouble(cells[1].trim().replace(',', '.'));
+                if (x <= 0 || y <= 0) {
+                    continue;
+                }
+                raw.add(new double[]{x, y});
+            } catch (NumberFormatException e) {
+                // нечисловая строка (заголовок) — пропускаем
+            }
+        }
+        if (raw.size() < MIN_POINTS) {
+            return null;
+        }
+        Collections.sort(raw, new Comparator<double[]>() {
+            @Override
+            public int compare(double[] a, double[] b) {
+                return Double.compare(a[0], b[0]);
+            }
+        });
+        return raw;
+    }
+
     private boolean loadFromUriInternal(Context context, Uri uri) {
         try (InputStream in = context.getContentResolver().openInputStream(uri)) {
             if (in == null) {
