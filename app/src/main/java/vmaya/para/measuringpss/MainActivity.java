@@ -1408,91 +1408,118 @@ public class MainActivity extends AppCompatActivity {
         @Override
         public void onServicesDiscovered(BluetoothGatt gatt, int status) {
             Log.d(TAG, "onServicesDiscovered: status=" + status);
-            if (status == BluetoothGatt.GATT_SUCCESS) {
-                BluetoothGattService service = gatt.getService(SERVICE_UUID);
-                if (service == null) {
-                    Log.e(TAG, "SERVICE_UUID не найден!");
-                    runOnUiThread(() -> tvStatus.setText("❌ Сервис не найден"));
-                    return;
-                }
-
-                BluetoothGattCharacteristic characteristic = service.getCharacteristic(NOTIFY_UUID);
-                if (characteristic == null) {
-                    Log.e(TAG, "NOTIFY_UUID не найден!");
-                    runOnUiThread(() -> tvStatus.setText("❌ Характеристика уведомлений не найдена"));
-                    return;
-                }
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-                        return;
-                    }
-                }
-
-                // 1) Локально включаем уведомления
-                boolean okLocal = gatt.setCharacteristicNotification(characteristic, true);
-
-                gatt.requestMtu(200);
-                Log.d(TAG, "setCharacteristicNotification = " + okLocal);
-
-                // 2) Включаем уведомления на стороне ESP32 через CCCD
-                BluetoothGattDescriptor descriptor = characteristic.getDescriptor(CCCD_UUID);
-                if (descriptor == null) {
-                    Log.e(TAG, "CCCD дескриптор не найден!");
-                    runOnUiThread(() -> tvStatus.setText("❌ CCCD не найден"));
-                    return;
-                }
-
-                boolean okWrite;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    // ИСПРАВЛЕНО: writeDescriptor(descriptor, value) возвращает int, а не boolean
-                    int result = gatt.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-                    okWrite = (result == BluetoothStatusCodes.SUCCESS);
-                } else {
-                    descriptor.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-                    okWrite = gatt.writeDescriptor(descriptor);
-                }
-                Log.d(TAG, "writeDescriptor = " + okWrite);
-
-                if (okWrite) {
-                    runOnUiThread(() -> tvStatus.setText("✅ Подписка на уведомления активирована"));
-                } else {
-                    // ИСПРАВЛЕНО: повторная попытка через задержку, если очередь GATT занята
-                    Log.w(TAG, "writeDescriptor вернул false, повтор через 300 мс");
-                    handler.postDelayed(() -> {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            gatt.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-                        } else {
-                            descriptor.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-                            gatt.writeDescriptor(descriptor);
-                        }
-                    }, 300);
-                }
-            } else {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
                 Log.e(TAG, "onServicesDiscovered failed, status=" + status);
+                return;
+            }
+
+            BluetoothGattService service = gatt.getService(SERVICE_UUID);
+            if (service == null) {
+                Log.e(TAG, "SERVICE_UUID не найден!");
+                runOnUiThread(() -> tvStatus.setText("❌ Сервис не найден"));
+                return;
+            }
+
+            BluetoothGattCharacteristic characteristic = service.getCharacteristic(NOTIFY_UUID);
+            if (characteristic == null) {
+                Log.e(TAG, "NOTIFY_UUID не найден!");
+                runOnUiThread(() -> tvStatus.setText("❌ Характеристика уведомлений не найдена"));
+                return;
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                    return;
+                }
+            }
+
+            // Локальное включение уведомлений — не занимает очередь GATT
+            boolean okLocal = gatt.setCharacteristicNotification(characteristic, true);
+            Log.d(TAG, "setCharacteristicNotification = " + okLocal);
+
+            // Запускаем цепочку: MTU -> CCCD -> чтение калибровки.
+            // CCCD пишем ТОЛЬКО в onMtuChanged — не здесь, иначе очередь занята
+            boolean mtuRequested = gatt.requestMtu(200);
+            Log.d(TAG, "requestMtu = " + mtuRequested);
+
+            if (!mtuRequested) {
+                // Редкий случай: MTU не принят (например, уже согласован).
+                // Продолжаем без него — сразу пишем CCCD
+                writeCccdAndThenReadCalibration(gatt);
             }
         }
 
         @Override
         public void onDescriptorWrite(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, int status) {
-            // ДОБАВЛЕНО: логируем результат записи CCCD
             Log.d(TAG, "onDescriptorWrite: uuid=" + descriptor.getUuid() + ", status=" + status);
-            if (descriptor.getUuid().equals(CCCD_UUID)) {
-                runOnUiThread(() -> {
-                    if (status == BluetoothGatt.GATT_SUCCESS) {
-                        tvStatus.setText("✅ Подписка на уведомления активирована");
-                    } else {
-                        tvStatus.setText("❌ Ошибка подписки CCCD: " + status);
-                    }
-                });
+            if (!descriptor.getUuid().equals(CCCD_UUID)) {
+                return;
+            }
+
+            runOnUiThread(() -> {
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    tvStatus.setText("✅ Подписка на уведомления активирована");
+                } else {
+                    tvStatus.setText("❌ Ошибка подписки CCCD: " + status);
+                }
+            });
+
+            // Notify гарантированно включены — теперь очередь свободна,
+            // читаем таблицу калибровки
+            if (status == BluetoothGatt.GATT_SUCCESS) {
+                readCalibrationFromDevice(gatt);
             }
         }
 
         @Override
         public void onMtuChanged(BluetoothGatt gatt, int mtu, int status) {
             Log.d(TAG, "onMtuChanged: mtu=" + mtu + ", status=" + status);
-            if (status == BluetoothGatt.GATT_SUCCESS) {
-                readCalibrationFromDevice(gatt);
+            // Очередь свободна — следующий шаг цепочки: запись CCCD
+            writeCccdAndThenReadCalibration(gatt);
+        }
+
+        /**
+         * Записывает CCCD (включение notify на стороне ESP32).
+         * Чтение калибровки запускается из onDescriptorWrite — после успеха.
+         */
+        private void writeCccdAndThenReadCalibration(BluetoothGatt gatt) {
+            BluetoothGattService service = gatt.getService(SERVICE_UUID);
+            if (service == null) {
+                return;
+            }
+            BluetoothGattCharacteristic characteristic = service.getCharacteristic(NOTIFY_UUID);
+            if (characteristic == null) {
+                return;
+            }
+
+            BluetoothGattDescriptor descriptor = characteristic.getDescriptor(CCCD_UUID);
+            if (descriptor == null) {
+                Log.e(TAG, "CCCD дескриптор не найден!");
+                runOnUiThread(() -> tvStatus.setText("❌ CCCD не найден"));
+                return;
+            }
+
+            boolean okWrite;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                int result = gatt.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                okWrite = (result == BluetoothStatusCodes.SUCCESS);
+            } else {
+                descriptor.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                okWrite = gatt.writeDescriptor(descriptor);
+            }
+            Log.d(TAG, "writeDescriptor = " + okWrite);
+
+            if (!okWrite) {
+                // Очередь не приняла операцию — одна отложенная попытка
+                Log.w(TAG, "writeDescriptor вернул false, повтор через 300 мс");
+                handler.postDelayed(() -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        gatt.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                    } else {
+                        descriptor.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                        gatt.writeDescriptor(descriptor);
+                    }
+                }, 300);
             }
         }
 
