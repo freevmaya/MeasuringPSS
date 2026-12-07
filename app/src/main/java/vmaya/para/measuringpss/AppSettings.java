@@ -24,6 +24,8 @@ public class AppSettings {
     public static final String KEY_CALIBRATION_URI = "calibration_uri";
     // НОВЫЙ КЛЮЧ: включена ли калибровка дальномера
     public static final String KEY_CALIBRATION_ENABLED = "calibration_enabled";
+    // НОВЫЙ КЛЮЧ: MAC последнего подключённого устройства
+    public static final String KEY_LAST_CONNECTED_MAC = "last_connected_mac";
 
     // Значения по умолчанию
     public static final double DEFAULT_WEIGHT_CF = 0.012;
@@ -372,5 +374,18 @@ public class AppSettings {
 
     public void setCalibrationEnabled(boolean enabled) {
         sharedPreferences.edit().putBoolean(KEY_CALIBRATION_ENABLED, enabled).apply();
+    }
+
+    // ==================== MAC ПОСЛЕДНЕГО ПОДКЛЮЧЁННОГО УСТРОЙСТВА ====================
+    /**
+     * MAC устройства "Measuring PSS", подключённого последним.
+     * Сохраняется автоматически при подключении, не стирается при отключении.
+     */
+    public void setLastConnectedMac(String mac) {
+        sharedPreferences.edit().putString(KEY_LAST_CONNECTED_MAC, mac == null ? "" : mac).apply();
+    }
+
+    public String getLastConnectedMac() {
+        return sharedPreferences.getString(KEY_LAST_CONNECTED_MAC, "");
     }
 }

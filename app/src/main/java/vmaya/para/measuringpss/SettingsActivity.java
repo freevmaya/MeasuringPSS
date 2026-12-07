@@ -30,6 +30,9 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     public static class SettingsFragment extends PreferenceFragmentCompat {
+        // В поле класса
+        private Preference macPreference;
+        private AppSettings appSettings;
 
         // Ключ пункта "Сбросить на встроенную" (кнопка действия, значения в настройках не хранит)
         private static final String KEY_CALIBRATION_RESET = "calibration_reset";
@@ -47,7 +50,6 @@ public class SettingsActivity extends AppCompatActivity {
                         // Если постоянный доступ не выдан — файл всё равно попробуем прочитать
                     }
 
-                    AppSettings appSettings = new AppSettings(requireContext());
                     appSettings.setCalibrationUri(uri.toString());
 
                     boolean loaded = DistanceCalibration.getInstance().loadFromUri(requireContext(), uri);
@@ -68,7 +70,15 @@ public class SettingsActivity extends AppCompatActivity {
 
         @Override
         public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
+
+            appSettings = new AppSettings(requireContext());
             setPreferencesFromResource(R.xml.preferences, rootKey);
+
+            macPreference = findPreference("device_mac");
+            if (macPreference != null) {
+                macPreference.setEnabled(false); // чтобы не кликался
+            }
+
             setupCorrectionModePreference();
             setupCalibrationPreferences();
             updateSummaries();
@@ -77,6 +87,10 @@ public class SettingsActivity extends AppCompatActivity {
         @Override
         public void onResume() {
             super.onResume();
+            if (macPreference != null) {
+                String mac = appSettings.getLastConnectedMac();
+                macPreference.setSummary(mac.isEmpty() ? "—" : mac);
+            }
             // Перестраиваем список при каждом открытии — CSV мог измениться
             setupCorrectionModePreference();
             setupCalibrationPreferences();

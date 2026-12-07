@@ -74,6 +74,12 @@
             android:defaultValue="parasell.vmaya.ru"
             android:dialogTitle="Базовый URL каталога"
             android:dialogMessage="Например: parasell.vmaya.ru (https:// подставится автоматически)" />
+
+        <Preference
+            android:key="device_mac"
+            android:title="Устройство (MAC)"
+            android:summary="—"
+            android:enabled="false" />
     </PreferenceCategory>
 
     <PreferenceCategory android:title="Калибровка дальномера">

@@ -74,6 +74,17 @@ public class MainActivity extends AppCompatActivity {
     private static final UUID CALIB_UUID = UUID.fromString("8b1c3a10-4f2e-4d7a-9c65-2e0f1a3b5c77");
     // ДОБАВЛЕНО: стандартный UUID CCCD
     private static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+    // ==================== ДЕВИАЦИЯ РАССТОЯНИЯ (скользящее окно 10 с) ====================
+
+    // Окно девиации в миллисекундах
+    private static final long DEVIATION_WINDOW_MS = 10_000L;
+    // Постоянная времени затухания веса: через каждые TAU_MS возраст записи
+    // теряет ~63% относительного веса. 4000 мс => замер 10-секундной давности
+    // весит ~8% от свежего.
+    private static final double DEVIATION_WEIGHT_TAU_MS = 4000.0;
+
+    // Скользящий буфер сырых (до калибровки) расстояний: [время мс, расстояние мм]
+    private final List<long[]> rawDistanceWindow = new ArrayList<>();
 
     private BluetoothAdapter bluetoothAdapter;
     private BluetoothLeScanner bleScanner;
@@ -84,6 +95,7 @@ public class MainActivity extends AppCompatActivity {
 
     private TextView tvStatus;
     private TextView tvWeightDistance;
+    private TextView tvDeviation;
     private TableLayout tableLimitData;
     private ScrollView limitDataScrollView;
     private Button btnScan;
@@ -156,6 +168,7 @@ public class MainActivity extends AppCompatActivity {
         // Инициализация UI
         tvStatus = findViewById(R.id.tvStatus);
         tvWeightDistance = findViewById(R.id.tvWeightDistance);
+        tvDeviation = findViewById(R.id.tvDeviation);
         tableLimitData = findViewById(R.id.tableLimitData);
         limitDataScrollView = findViewById(R.id.limitDataScrollView);
         btnScan = findViewById(R.id.btnScan);
@@ -1349,6 +1362,7 @@ public class MainActivity extends AppCompatActivity {
         isTableDataExhausted = false;
         weightOverLimitBuffer.clear();
         distanceBuffer.clear();
+        rawDistanceWindow.clear();
         dynamicDistanceAddMap.clear();
         globalDynamicDistanceAdd = 0;
         measurementQueue.clear();
@@ -1363,10 +1377,17 @@ public class MainActivity extends AppCompatActivity {
         public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
             if (newState == BluetoothGatt.STATE_CONNECTED) {
                 isConnected = true;
+
                 jsonBuffer.setLength(0);
                 Log.d(TAG, "onConnectionStateChange: CONNECTED, status=" + status);
                 runOnUiThread(() -> {
                     tvStatus.setText("✅ Подключено к " + currentDevice.getName());
+
+                    // Сохраняем MAC подключённого устройства для экрана настроек
+                    if (currentDevice != null) {
+                        appSettings.setLastConnectedMac(currentDevice.getAddress());
+                    }
+
                     updateUI(true);
                     appState.setState(AppState.State.EXPECT_DATA);
                     updateStatusForCurrentTarget();
@@ -1618,6 +1639,84 @@ public class MainActivity extends AppCompatActivity {
             });
         }
 
+        /**
+         * Добавляет сырое расстояние в скользящее окно девиации и
+         * выкидывает записи старше 10 секунд. Вызывается на каждый входящий пакет.
+         */
+        private void addRawDistanceSample(int rawDistance) {
+            long now = System.currentTimeMillis();
+            rawDistanceWindow.add(new long[]{now, rawDistance});
+            long cutoff = now - DEVIATION_WINDOW_MS;
+            while (!rawDistanceWindow.isEmpty() && rawDistanceWindow.get(0)[0] < cutoff) {
+                rawDistanceWindow.remove(0);
+            }
+        }
+
+        /**
+         * Взвешенное среднее сырого расстояния за окно. Вес каждой записи —
+         * exp(-возраст / TAU): чем свежее замер, тем он весомее.
+         * Устаревшие записи отфильтровываются прямо здесь, поэтому метод
+         * корректен и без новых пакетов.
+         */
+        private double getWeightedAverageRawDistance() {
+            long now = System.currentTimeMillis();
+            long cutoff = now - DEVIATION_WINDOW_MS;
+            double weightedSum = 0.0;
+            double weightSum = 0.0;
+            for (long[] entry : rawDistanceWindow) {
+                if (entry[0] < cutoff) {
+                    continue;
+                }
+                double age = now - entry[0];
+                double w = Math.exp(-age / DEVIATION_WEIGHT_TAU_MS);
+                weightedSum += w * entry[1];
+                weightSum += w;
+            }
+            return weightSum > 0 ? weightedSum / weightSum : 0.0;
+        }
+
+        /**
+         * Полный размах (max - min) сырого расстояния за окно, в мм.
+         */
+        private int getRawDistanceSpread() {
+            long now = System.currentTimeMillis();
+            long cutoff = now - DEVIATION_WINDOW_MS;
+            int min = Integer.MAX_VALUE;
+            int max = Integer.MIN_VALUE;
+            boolean hasData = false;
+            for (long[] entry : rawDistanceWindow) {
+                if (entry[0] < cutoff) {
+                    continue;
+                }
+                hasData = true;
+                int d = (int) entry[1];
+                if (d < min) min = d;
+                if (d > max) max = d;
+            }
+            return hasData ? (max - min) : 0;
+        }
+
+        /**
+         * Основная строка веса и расстояния — как раньше, без девиации.
+         */
+        private String buildWeightDistanceText(double correctedWeight, int correctedDistance) {
+            return String.format("⚖️: %.1f кг, 📏: %d мм",
+                    correctedWeight / 1000.0, correctedDistance);
+        }
+
+        /**
+         * Строка девиации за последние 10 секунд: средн. — взвешенное по свежести
+         * среднее сырого (до калибровки) расстояния, размах — max-min за окно.
+         */
+        private String buildDeviationText() {
+            if (rawDistanceWindow.isEmpty()) {
+                return "";
+            }
+            double avg = getWeightedAverageRawDistance();
+            int spread = getRawDistanceSpread();
+            return String.format("за 10 с: средн. %.0f мм, размах %d мм", avg, spread);
+        }
+
         private void processJsonBuffer() {
             String buffer = jsonBuffer.toString();
 
@@ -1667,6 +1766,9 @@ public class MainActivity extends AppCompatActivity {
                 double correctedWeight = dataModel.getWeight() * weightCf;
                 int rawDistance = dataModel.getDistance();
 
+                // ДЕВИАЦИЯ: сыпем сырое (до калибровки) значение в скользящее окно
+                addRawDistanceSample(rawDistance);
+
                 // НОВОЕ: калибровка дальномера по таблице — в самом начале конвейера,
                 // до distance_add и динамической (MAD) коррекции
                 rawDistance = DistanceCalibration.getInstance().correct(rawDistance);
@@ -1676,7 +1778,8 @@ public class MainActivity extends AppCompatActivity {
                 int correctedDistance = rawDistance + effectiveCorrection;
 
                 // ИЗМЕНЕНО: вывод веса в кг с одним знаком после запятой
-                tvWeightDistance.setText(String.format("⚖️: %.1f кг, 📏: %d мм", correctedWeight / 1000.0, correctedDistance));
+                tvWeightDistance.setText(buildWeightDistanceText(correctedWeight, correctedDistance));
+                tvDeviation.setText(buildDeviationText());
 
                 if (appState.getCurrentState() == AppState.State.EXPECT_DATA) {
                     if (correctedWeight > weightLimit && !appState.isDataRecordedForCycle()) {
@@ -1992,6 +2095,7 @@ public class MainActivity extends AppCompatActivity {
 
         if (!connected) {
             tvWeightDistance.setText("⚖️: --, 📏: --");
+            tvDeviation.setText("");
         }
     }
 
